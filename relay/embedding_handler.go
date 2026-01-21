@@ -80,8 +80,13 @@ func EmbeddingHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	if newAPIError != nil {
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+		LogError(c, string(newAPIError.GetErrorCode()), newAPIError.Error())
 		return newAPIError
 	}
+
+	// 记录响应日志
+	LogNonStreamResponse(c, info)
+
 	postConsumeQuota(c, info, usage.(*dto.Usage))
 	return nil
 }

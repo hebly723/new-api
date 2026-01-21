@@ -213,6 +213,13 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), controller.SearchUserLogs)
 
+		// RequestLog 相关路由
+		logRoute.GET("/request", middleware.AdminAuth(), controller.GetRequestLogsByAdmin)
+		logRoute.GET("/request/self", middleware.UserAuth(), controller.GetRequestLogsByUser)
+		logRoute.GET("/request/by_id", controller.GetRequestLogByLogID)
+		logRoute.GET("/request/stats", middleware.AdminAuth(), controller.GetRequestLogStats)
+		logRoute.DELETE("/request", middleware.AdminAuth(), controller.DeleteRequestLogs)
+
 		dataRoute := apiRouter.Group("/data")
 		dataRoute.GET("/", middleware.AdminAuth(), controller.GetAllQuotaDates)
 		dataRoute.GET("/self", middleware.UserAuth(), controller.GetUserQuotaDates)

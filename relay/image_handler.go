@@ -109,8 +109,12 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if newAPIError != nil {
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+		LogError(c, string(newAPIError.GetErrorCode()), newAPIError.Error())
 		return newAPIError
 	}
+
+	// 记录响应日志
+	LogNonStreamResponse(c, info)
 
 	if usage.(*dto.Usage).TotalTokens == 0 {
 		usage.(*dto.Usage).TotalTokens = int(request.N)

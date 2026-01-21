@@ -1,0 +1,100 @@
+# Kafka 集群（使用 Strimzi Operator）
+apiVersion: kafka.strimzi.io/v1beta2
+kind: Kafka
+metadata:
+  name: kafka-cluster
+  namespace: kafka
+spec:
+  kafka:
+    version: 3.5.0
+    replicas: 3
+    listeners:
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+      - name: tls
+        port: 9093
+        type: internal
+        tls: true
+    config:
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+      log.retention.hours: 168  # 7 天
+      log.segment.bytes: 1073741824  # 1GB
+      log.retention.check.interval.ms: 300000
+      num.partitions: 10
+      default.replication.factor: 3
+      min.insync.replicas: 2
+      auto.create.topics.enable: false
+
+    storage:
+      type: jbod
+      volumes:
+      - id: 0
+        type: persistent-claim
+        size: 100Gi
+        class: standard
+        deleteClaim: false
+
+    metricsConfig:
+      type: jmxPrometheusExporter
+      valueFrom:
+        configMapKeyRef:
+          name: kafka-metrics
+          key: metrics.yml
+
+  zookeeper:
+    replicas: 3
+    storage:
+      type: persistent-claim
+      size: 50Gi
+      class: standard
+      deleteClaim: false
+
+    metricsConfig:
+      type: jmxPrometheusExporter
+      valueFrom:
+        configMapKeyRef:
+          name: zookeeper-metrics
+          key: metrics.yml
+
+  entityOperator:
+    topicOperator: {}
+    userOperator: {}
+
+---
+# Kafka Metrics ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-metrics
+  namespace: kafka
+data:
+  metrics.yml: |
+    lowercaseOutputName: true
+    rules:
+    - pattern: "kafka.server<type=(.+), name=(.+)PerSec\\w*><>Count"
+      name: "kafka_server_$1_$2_total"
+      type: COUNTER
+    - pattern: "kafka.server<type=(.+), name=(.+)PerSec\\w*, topic=(.+)><>Count"
+      name: "kafka_server_$1_$2_total"
+      labels:
+        topic: "$3"
+      type: COUNTER
+
+---
+# Zookeeper Metrics ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zookeeper-metrics
+  namespace: kafka
+data:
+  metrics.yml: |
+    lowercaseOutputName: true
+    rules:
+    - pattern: "org.apache.ZooKeeper<name=(\\w+)><>(\\d+)"
+      name: "zookeeper_$1"
+      type: GAUGE

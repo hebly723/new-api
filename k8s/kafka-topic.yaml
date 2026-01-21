@@ -1,0 +1,53 @@
+# Kafka Topic for Request Logs
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: request-logs
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: kafka-cluster
+spec:
+  partitions: 10  # 10 个分区，支持 10 个消费者并行
+  replication.factor: 3  # 3 副本，高可用
+  config:
+    retention.ms: 604800000  # 7 天（毫秒）
+    segment.bytes: 1073741824  # 1GB segment
+    compression.type: snappy  # Snappy 压缩
+    flush.messages: 100  # 每 100 条消息刷新
+    flush.ms: 1000  # 每 1 秒刷新
+    max.message.bytes: 10485760  # 10MB 最大消息
+    min.insync.replicas: 2  # 至少 2 个副本确认
+
+---
+# Kafka User for New-API
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: new-api-user
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: kafka-cluster
+spec:
+  authentication:
+    type: tls
+  authorization:
+    type: simple
+    acls:
+    - resource:
+        type: topic
+        name: request-logs
+        patternType: literal
+      operations:
+        - Create
+        - Write
+        - Read
+        - Describe
+      host: "*"
+    - resource:
+        type: group
+        name: log-consumer-group
+        patternType: literal
+      operations:
+        - Read
+        - Describe
+      host: "*"

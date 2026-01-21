@@ -190,8 +190,12 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	usage, openaiErr := adaptor.DoResponse(c, resp.(*http.Response), info)
 	if openaiErr != nil {
 		service.ResetStatusCode(openaiErr, statusCodeMappingStr)
+		LogError(c, string(openaiErr.GetErrorCode()), openaiErr.Error())
 		return openaiErr
 	}
+
+	// 记录响应日志
+	LogNonStreamResponse(c, info)
 
 	postConsumeQuota(c, info, usage.(*dto.Usage))
 	return nil
@@ -289,8 +293,12 @@ func GeminiEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo) (newAPI
 	usage, openaiErr := adaptor.DoResponse(c, resp.(*http.Response), info)
 	if openaiErr != nil {
 		service.ResetStatusCode(openaiErr, statusCodeMappingStr)
+		LogError(c, string(openaiErr.GetErrorCode()), openaiErr.Error())
 		return openaiErr
 	}
+
+	// 记录响应日志
+	LogNonStreamResponse(c, info)
 
 	postConsumeQuota(c, info, usage.(*dto.Usage))
 	return nil

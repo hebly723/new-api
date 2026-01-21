@@ -7,8 +7,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -37,6 +39,11 @@ var buildFS embed.FS
 var indexPage []byte
 
 func main() {
+	// Check for log-worker mode
+	if len(os.Args) > 1 && os.Args[1] == "--mode=log-worker" {
+		runLogWorkerMode()
+		return
+	}
 	startTime := time.Now()
 
 	err := InitResources()
@@ -233,6 +240,22 @@ func InitResources() error {
 
 	logger.SetupLogger()
 
+	// Initialize Kafka Producer
+	if err := logger.InitKafkaProducer(nil); err != nil {
+		common.SysLog("failed to initialize Kafka producer: " + err.Error())
+		// 不返回错误，允许在没有 Kafka 的情况下运行
+	} else if logger.KafkaProducer != nil {
+		common.SysLog("Kafka producer initialized successfully")
+	}
+
+	// Initialize S3 Client
+	if err := logger.InitS3Client(nil); err != nil {
+		common.SysLog("failed to initialize S3 client: " + err.Error())
+		// 不返回错误，允许在没有 S3 的情况下运行
+	} else if logger.S3Client != nil {
+		common.SysLog("S3 client initialized successfully")
+	}
+
 	// Initialize model settings
 	ratio_setting.InitRatioSettings()
 
@@ -261,10 +284,106 @@ func InitResources() error {
 		return err
 	}
 
+	// Set log database for Kafka consumer (used in log worker mode)
+	logger.SetConsumerLogDB(model.LOG_DB)
+
 	// Initialize Redis
 	err = common.InitRedisClient()
 	if err != nil {
 		return err
 	}
 	return nil
+}
+
+// runLogWorkerMode 运行日志 Worker 模式
+// 此模式下，程序只启动 Kafka 消费者处理日志，不启动 HTTP 服务器
+func runLogWorkerMode() {
+	common.SysLog("Starting in Log Worker mode...")
+	fmt.Println("========================================")
+	fmt.Println("New-API Log Worker Mode")
+	fmt.Println("========================================")
+	fmt.Println("This mode only consumes Kafka messages")
+	fmt.Println("and writes logs to the database.")
+	fmt.Println("No HTTP server will be started.")
+	fmt.Println("========================================")
+
+	// Load environment variables
+	if err := godotenv.Load(".env"); err != nil {
+		log.Println("No .env file found, using default environment variables")
+	}
+
+	// Initialize environment
+	common.InitEnv()
+
+	// Setup logger
+	logger.SetupLogger()
+
+	// Initialize Log Database (log worker only needs log DB)
+	log.Println("Initializing log database...")
+	err := model.InitLogDB()
+	if err != nil {
+		common.FatalLog("failed to initialize log database: " + err.Error())
+		return
+	}
+	log.Println("Log database initialized successfully")
+
+	// Set log database for Kafka consumer
+	logger.SetConsumerLogDB(model.LOG_DB)
+
+	// Initialize Kafka Consumer
+	log.Println("Initializing Kafka consumer...")
+	consumer, err := logger.InitLogConsumer(nil)
+	if err != nil {
+		common.FatalLog("failed to initialize Kafka consumer: " + err.Error())
+		return
+	}
+	log.Println("Kafka consumer initialized successfully")
+
+	// Initialize S3 Client (for large object storage)
+	log.Println("Initializing S3 client...")
+	if err := logger.InitS3Client(nil); err != nil {
+		log.Printf("Warning: failed to initialize S3 client: %v (continuing without S3)\n", err)
+	} else if logger.S3Client != nil {
+		log.Println("S3 client initialized successfully")
+	}
+
+	// Start consuming Kafka messages
+	log.Println("Starting Kafka consumer...")
+	if err := consumer.Start(); err != nil {
+		common.FatalLog("failed to start Kafka consumer: " + err.Error())
+		return
+	}
+
+	log.Println("Log worker started successfully")
+	fmt.Println("========================================")
+	fmt.Println("Log Worker is now running...")
+	fmt.Println("Press Ctrl+C to stop")
+	fmt.Println("========================================")
+
+	// Setup signal handlers for graceful shutdown
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+
+	// Wait for shutdown signal
+	sig := <-sigChan
+	log.Printf("Received signal: %v, shutting down...\n", sig)
+
+	// Stop consumer
+	log.Println("Stopping Kafka consumer...")
+	consumer.Stop()
+
+	// Close S3 client
+	if logger.S3Client != nil {
+		logger.S3Client.Close()
+	}
+
+	// Close database
+	if err := model.CloseDB(); err != nil {
+		log.Printf("Error closing database: %v\n", err)
+	}
+
+	log.Println("Log worker stopped successfully")
+	fmt.Println("========================================")
+	fmt.Println("Log Worker stopped")
+	fmt.Println("========================================")
 }

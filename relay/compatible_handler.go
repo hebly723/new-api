@@ -180,6 +180,18 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		requestBody = bytes.NewBuffer(jsonData)
 	}
 
+	// 准备响应写入包装器（用于捕获流式响应内容）
+	// 根据请求的 RelayMode 和 IsStream 提前判断是否需要包装
+	var responseWrapper *ResponseWriterWrapper
+	shouldWrapWriter := info.IsStream ||
+		info.RelayMode == relayconstant.RelayModeChatCompletions ||
+		info.RelayMode == relayconstant.RelayModeCompletions
+
+	if shouldWrapWriter {
+		responseWrapper = NewResponseWriterWrapper(c.Writer)
+		c.Writer = responseWrapper
+	}
+
 	var httpResp *http.Response
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
@@ -195,15 +207,40 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			newApiErr := service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 			// reset status code 重置状态码
 			service.ResetStatusCode(newApiErr, statusCodeMappingStr)
+
+			// 记录错误响应
+			LogError(c, string(newApiErr.GetErrorCode()), newApiErr.Error())
+
 			return newApiErr
 		}
 	}
 
-	usage, newApiErr := adaptor.DoResponse(c, httpResp, info)
+	// 执行请求并记录日志
+	var usage any
+	var newApiErr *types.NewAPIError
+
+	// 调用 adaptor 处理响应
+	usage, newApiErr = adaptor.DoResponse(c, httpResp, info)
 	if newApiErr != nil {
-		// reset status code 重置状态码
 		service.ResetStatusCode(newApiErr, statusCodeMappingStr)
+		LogError(c, string(newApiErr.GetErrorCode()), newApiErr.Error())
 		return newApiErr
+	}
+
+	// 记录响应日志（包含完整响应体）
+	durationMs := int(time.Now().Sub(info.StartTime).Milliseconds())
+	if info.IsStream && responseWrapper != nil {
+		// 流式响应：从包装器获取缓存的完整响应体
+		responseBody := responseWrapper.GetBody()
+		chunkCount := responseWrapper.GetChunkCount()
+		LogStreamResponse(c, info, durationMs, responseBody, chunkCount)
+	} else if !info.IsStream {
+		// 非流式响应：由于响应已经写入，记录元数据
+		LogStreamResponse(c, info, durationMs, []byte("{}"), 0)
+	}
+	// 如果包装了但实际不是流式，也记录元数据
+	if responseWrapper != nil && !info.IsStream {
+		LogStreamResponse(c, info, durationMs, []byte("{}"), 0)
 	}
 
 	var containAudioTokens = usage.(*dto.Usage).CompletionTokenDetails.AudioTokens > 0 || usage.(*dto.Usage).PromptTokensDetails.AudioTokens > 0
